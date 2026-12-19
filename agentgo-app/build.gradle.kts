@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":agentgo-app-modules:agentgo-app-file"))
     implementation(project(":agentgo-app-modules:agentgo-app-models"))
     implementation(project(":agentgo-app-modules:agentgo-app-mcp-servers"))
+    implementation(project(":agentgo-app-modules:agentgo-app-database-connections"))
     implementation(project(":agentgo-app-modules:agentgo-app-a2a"))
     implementation(project(":agentgo-app-modules:agentgo-app-prompts"))
     implementation(project(":agentgo-app-modules:agentgo-app-settings"))

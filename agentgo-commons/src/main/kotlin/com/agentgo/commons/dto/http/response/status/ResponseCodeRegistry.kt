@@ -6,6 +6,7 @@ import com.agentgo.commons.dto.http.response.status.success.CliResponseCodeRegis
 import com.agentgo.commons.dto.http.response.status.success.AuthResponseCodeRegistry
 import com.agentgo.commons.dto.http.response.status.success.BaseResponseCodeRegistry
 import com.agentgo.commons.dto.http.response.status.success.ChatResponseCodeRegistry
+import com.agentgo.commons.dto.http.response.status.success.DatasourceResponseCodeRegistry
 import com.agentgo.commons.dto.http.response.status.success.EventsResponseCodeRegistry
 import com.agentgo.commons.dto.http.response.status.success.FileResponseCodeRegistry
 import com.agentgo.commons.dto.http.response.status.success.McpResponseCodeRegistry
@@ -35,6 +36,7 @@ object ResponseCodeRegistry {
         putAll(CliResponseCodeRegistry.responseTypesByCode)
         putAll(EventsResponseCodeRegistry.responseTypesByCode)
         putAll(ChatResponseCodeRegistry.responseTypesByCode)
+        putAll(DatasourceResponseCodeRegistry.responseTypesByCode)
         putAll(ErrorResponseCodeRegistry.responseTypesByCode)
     }
 
@@ -56,6 +58,7 @@ object ResponseCodeRegistry {
                 ?: CliResponseCodeRegistry.codeDescriptions[type]
                 ?: EventsResponseCodeRegistry.codeDescriptions[type]
                 ?: ChatResponseCodeRegistry.codeDescriptions[type]
+                ?: DatasourceResponseCodeRegistry.codeDescriptions[type]
                 ?: ErrorResponseCodeRegistry.description(type)
         }
 }

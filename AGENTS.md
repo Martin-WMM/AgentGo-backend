@@ -24,6 +24,7 @@ module-local version literals when a version is already defined there.
 - `agentgo-app-modules:agentgo-app-file`: Workspace and avatar file metadata with MinIO storage.
 - `agentgo-app-modules:agentgo-app-models`: Authenticated user-owned AI model configuration CRUD.
 - `agentgo-app-modules:agentgo-app-mcp-servers`: Authenticated user-owned MCP Streamable HTTP server CRUD and probe.
+- `agentgo-app-modules:agentgo-app-database-connections`: Authenticated user-owned database connections for PostgreSQL, MySQL, MongoDB, and Elasticsearch. Each engine has its own connection client. Passwords are write-only. Draft and saved connection tests are supported.
 - `agentgo-app-modules:agentgo-app-a2a`: Authenticated user-owned A2A sub-agent CRUD. The description vector is a deterministic feature hash recomputed when the description changes.
 - `agentgo-app-modules:agentgo-app-settings`: Per-user system settings that configure AgentGo clients.
 - `agentgo-app-modules:agentgo-app-cli`: Authenticated one-shot CLI / shell execution for the SPA console. A fixed worker pool (default 10) is created at startup; each request borrows one worker. Scripts are checked by a command allow/deny policy (`agentgo.cli.allowed-commands` / `denied-commands`, shell operators blocked by default) before start. Durable audit rows live in `tbl_cli_execution`.
@@ -36,6 +37,7 @@ module-local version literals when a version is already defined there.
   between modules belong here, except for the standardized HTTP, pagination, and SSE response DTOs.
 - `agentgo-dto:agentgo-dto-models`: Request and response DTOs for user-owned model management.
 - `agentgo-dto:agentgo-dto-mcp`: Request and response DTOs for user-owned MCP Streamable HTTP servers.
+- `agentgo-dto:agentgo-dto-database-connections`: Request and response DTOs for user-owned database connections.
 - `agentgo-dto:agentgo-dto-a2a`: Request and response DTOs for user-owned A2A sub-agents.
 - `agentgo-dto:agentgo-dto-settings`: Request and response DTOs for per-user system settings.
 - `agentgo-dto:agentgo-dto-cli`: Request and response DTOs for CLI execution.
