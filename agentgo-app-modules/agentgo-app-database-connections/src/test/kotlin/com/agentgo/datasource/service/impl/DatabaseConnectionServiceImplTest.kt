@@ -208,3 +208,232 @@ class DatabaseConnectionServiceImplTest {
         whenever(
             databaseConnectionRepository.existsByGroupNameAndNameAndCreatorAndIdNot(
                 "default",
+                "analytics",
+                "ada",
+                7L,
+            ),
+        ).thenReturn(true)
+
+        assertFailsWith<DuplicateDatabaseConnectionNameException> {
+            service.update(7L, updateRequest())
+        }
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(8L, "ada")).thenReturn(null)
+        assertFailsWith<DatabaseConnectionNotFoundException> {
+            service.update(8L, updateRequest())
+        }
+        verify(databaseConnectionRepository, never()).save(any())
+    }
+
+    @Test
+    fun `deletes one connection and a batch of connections`() {
+        val first = entity()
+        val second = entity().apply { id = 8L }
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(first)
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(8L, "ada")).thenReturn(second)
+
+        service.delete(7L)
+        service.deleteAll(listOf(7L, 8L, 7L))
+
+        verify(databaseConnectionRepository, org.mockito.kotlin.times(2)).delete(first)
+        verify(databaseConnectionRepository).delete(second)
+    }
+
+    @Test
+    fun `delete reports a missing connection and rejects an empty batch`() {
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(null)
+
+        assertFailsWith<DatabaseConnectionNotFoundException> { service.delete(7L) }
+        assertFailsWith<InvalidDatabaseConnectionRequestException> { service.deleteAll(emptyList()) }
+        verify(databaseConnectionRepository, never()).delete(any<DatabaseConnectionEntity>())
+    }
+
+    @Test
+    fun `test records a successful probe on the saved connection`() {
+        val entity = entity()
+        val response = sampleResponse(status = DatabaseConnectionStatus.CONNECTED)
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(entity)
+        whenever(databaseConnectionClientRegistry.clientFor(DatabaseType.POSTGRESQL)).thenReturn(client)
+        whenever(client.test(any())).thenReturn(DatabaseConnectionProbe("16.4", "PostgreSQL connection succeeded."))
+        whenever(databaseConnectionRepository.save(entity)).thenReturn(entity)
+        whenever(databaseConnectionMapper.toResponse(entity)).thenReturn(response)
+
+        assertEquals(response, service.test(7L))
+
+        assertEquals(DatabaseConnectionStatus.CONNECTED, entity.status)
+        assertEquals("16.4", entity.serverVersion)
+        assertNull(entity.lastError)
+    }
+
+    @Test
+    fun `test stores the failure and still reports it to the caller`() {
+        val entity = entity()
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(entity)
+        whenever(databaseConnectionClientRegistry.clientFor(DatabaseType.POSTGRESQL)).thenReturn(client)
+        whenever(client.test(any())).thenThrow(DatabaseConnectionProbeFailedException("PostgreSQL connection failed."))
+        whenever(databaseConnectionRepository.save(entity)).thenReturn(entity)
+
+        val error = assertFailsWith<DatabaseConnectionProbeFailedException> { service.test(7L) }
+
+        assertEquals("PostgreSQL connection failed.", error.message)
+        assertEquals(DatabaseConnectionStatus.ERROR, entity.status)
+        assertEquals("PostgreSQL connection failed.", entity.lastError)
+    }
+
+    @Test
+    fun `draft test borrows the stored password when the form matches the saved row`() {
+        val entity = entity(password = "s3cret-password")
+        val request = testRequest(password = null, id = 7L)
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(entity)
+        whenever(databaseConnectionClientRegistry.clientFor(DatabaseType.POSTGRESQL)).thenReturn(client)
+        whenever(client.test(any())).thenReturn(DatabaseConnectionProbe("16.4", "PostgreSQL connection succeeded."))
+        whenever(databaseConnectionRepository.save(entity)).thenReturn(entity)
+        whenever(databaseConnectionMapper.toResponse(entity)).thenReturn(sampleResponse())
+
+        val tested = service.testDraft(request)
+
+        val target = argumentCaptor<DatabaseConnectionTarget>()
+        verify(client).test(target.capture())
+        assertEquals("s3cret-password", target.firstValue.password)
+        assertEquals("16.4", tested.serverVersion)
+        assertEquals(DatabaseConnectionStatus.CONNECTED, entity.status)
+    }
+
+    @Test
+    fun `draft test does not update a saved row when the host differs`() {
+        val entity = entity()
+        whenever(authenticatedUserIdResolver.requireUserId()).thenReturn("ada")
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(7L, "ada")).thenReturn(entity)
+        whenever(databaseConnectionClientRegistry.clientFor(DatabaseType.POSTGRESQL)).thenReturn(client)
+        whenever(client.test(any())).thenReturn(DatabaseConnectionProbe("16.4", "ok"))
+
+        service.testDraft(testRequest(host = "other.example.com", id = 7L))
+
+        verify(databaseConnectionRepository, never()).save(any())
+        assertEquals(DatabaseConnectionStatus.UNKNOWN, entity.status)
+    }
+
+    @Test
+    fun `draft test requires authentication and a positive saved id`() {
+        doThrow(
+            DatabaseConnectionException(
+                1002,
+                "AUTH-002",
+                org.springframework.http.HttpStatus.UNAUTHORIZED,
+                "Authentication is required.",
+            ),
+        ).whenever(authenticatedUserIdResolver).requireUserId()
+
+        assertFailsWith<DatabaseConnectionException> { service.testDraft(testRequest()) }
+
+        doReturn("ada").whenever(authenticatedUserIdResolver).requireUserId()
+        assertFailsWith<InvalidDatabaseConnectionRequestException> {
+            service.testDraft(testRequest(id = 0))
+        }
+        whenever(databaseConnectionRepository.findByIdAndOwnerUserId(9L, "ada")).thenReturn(null)
+        assertFailsWith<DatabaseConnectionNotFoundException> {
+            service.testDraft(testRequest(id = 9L))
+        }
+    }
+
+    private fun createRequest(
+        host: String = "db.example.com",
+        databaseType: DatabaseType = DatabaseType.POSTGRESQL,
+        databaseName: String? = "analytics",
+        port: Int? = 5432,
+    ) = DatabaseConnectionCreateRequest().apply {
+        groupName = ""
+        name = "analytics"
+        this.databaseType = databaseType
+        this.host = host
+        this.port = port
+        this.databaseName = databaseName
+        username = "agentgo"
+        password = "secret"
+        description = "warehouse"
+    }
+
+    private fun updateRequest(
+        host: String = "db.example.com",
+        password: String? = null,
+    ) = DatabaseConnectionUpdateRequest().apply {
+        name = "analytics"
+        databaseType = DatabaseType.POSTGRESQL
+        this.host = host
+        port = 5432
+        databaseName = "analytics"
+        username = "agentgo"
+        this.password = password
+    }
+
+    private fun testRequest(
+        host: String = "db.example.com",
+        password: String? = "secret",
+        id: Long? = null,
+    ) = DatabaseConnectionTestRequest().apply {
+        this.id = id
+        databaseType = DatabaseType.POSTGRESQL
+        this.host = host
+        port = 5432
+        databaseName = "analytics"
+        username = "agentgo"
+        this.password = password
+    }
+
+    private fun entity(
+        host: String = "db.example.com",
+        status: DatabaseConnectionStatus = DatabaseConnectionStatus.UNKNOWN,
+        password: String? = "secret",
+        databaseType: DatabaseType = DatabaseType.POSTGRESQL,
+    ) = DatabaseConnectionEntity(
+        id = 7L,
+        ownerUserId = "ada",
+        groupName = "default",
+        name = "analytics",
+        databaseType = databaseType,
+        host = host,
+        port = 5432,
+        databaseName = "analytics",
+        username = "agentgo",
+        password = password,
+        scheme = "http",
+        status = status,
+        creator = "ada",
+        createdAt = Instant.parse("2026-01-01T00:00:00Z"),
+        updatedAt = Instant.parse("2026-01-02T00:00:00Z"),
+    )
+
+    private fun sampleResponse(
+        databaseType: DatabaseType = DatabaseType.POSTGRESQL,
+        status: DatabaseConnectionStatus = DatabaseConnectionStatus.UNKNOWN,
+    ) = DatabaseConnectionResponse(
+        id = 7L,
+        groupName = "default",
+        name = "analytics",
+        databaseType = databaseType,
+        host = "db.example.com",
+        port = 5432,
+        databaseName = "analytics",
+        username = "agentgo",
+        passwordConfigured = true,
+        useSsl = false,
+        scheme = "http",
+        enabled = true,
+        status = status,
+        createdAt = Instant.parse("2026-01-01T00:00:00Z"),
+        updatedAt = Instant.parse("2026-01-02T00:00:00Z"),
+    )
+
+    private class PassThroughTransactionManager : PlatformTransactionManager {
+        override fun getTransaction(definition: TransactionDefinition?): TransactionStatus =
+            SimpleTransactionStatus()
+
+        override fun commit(status: TransactionStatus) = Unit
+
+        override fun rollback(status: TransactionStatus) = Unit
+    }
+}
