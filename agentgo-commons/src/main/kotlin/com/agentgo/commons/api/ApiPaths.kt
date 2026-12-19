@@ -21,6 +21,9 @@ object ApiPaths {
     /** MCP server management endpoints under v1 (Streamable HTTP only). */
     const val V1_MCP_SERVERS: String = "/api/v1/mcpServers"
 
+    /** User-owned external database connection endpoints under v1. */
+    const val V1_DATABASE_CONNECTIONS: String = "/api/v1/databaseConnections"
+
     /** A2A sub-agent management endpoints under v1. */
     const val V1_A2A_AGENTS: String = "/api/v1/a2aAgents"
 
@@ -56,6 +59,9 @@ object ApiPaths {
 
     /** Ant-style matcher for all v1 MCP server routes (security). */
     const val V1_MCP_SERVERS_ANT: String = "/api/v1/mcpServers/**"
+
+    /** Ant-style matcher for all v1 database connection routes (security). */
+    const val V1_DATABASE_CONNECTIONS_ANT: String = "/api/v1/databaseConnections/**"
 
     /** Ant-style matcher for all v1 A2A agent routes (security). */
     const val V1_A2A_AGENTS_ANT: String = "/api/v1/a2aAgents/**"

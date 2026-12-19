@@ -16,6 +16,9 @@ object SystemEventDomains {
     /** User-owned MCP Streamable HTTP servers. */
     const val MCP_SERVERS = "mcp-servers"
 
+    /** User-owned external database connections. */
+    const val DATABASE_CONNECTIONS = "database-connections"
+
     /** User-owned A2A sub-agents. */
     const val A2A_AGENTS = "a2a-agents"
 

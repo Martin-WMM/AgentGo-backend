@@ -37,6 +37,13 @@ All notable changes to AgentGo Backend are documented in this file.
 
 ### Added
 
+- Added `agentgo-app-database-connections` with user-scoped database connection management
+  (`/api/v1/databaseConnections`) for PostgreSQL, MySQL, MongoDB, and Elasticsearch. Flyway
+  `V21__create_database_connection` stores `tbl_database_connection`. Each engine has its own
+  connection client. Draft tests use `POST /test`, and saved tests use `POST /{id}/test`.
+  Passwords are write-only. Success codes are 10300 through 10305. Failures are
+  `DATASOURCE-001` through `DATASOURCE-004`.
+
 - Added `agentgo-app-a2a` with user-scoped A2A sub-agent management (`/api/v1/a2aAgents`),
   Flyway `V15__create_a2a_agent` (`tbl_a2a_agent`), and `agentgo-dto-a2a`. Fields are the
   agent-card URL, group name, name, description, tags, metadata, a 64-dimension description
