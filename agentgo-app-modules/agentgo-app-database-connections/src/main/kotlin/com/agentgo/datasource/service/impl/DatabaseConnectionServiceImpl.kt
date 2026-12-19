@@ -228,3 +228,245 @@ class DatabaseConnectionServiceImpl(
         }
     }
 
+    private fun loadOwned(ownerUserId: String, id: Long?): DatabaseConnectionEntity? {
+        if (id == null) {
+            return null
+        }
+        if (id <= 0) {
+            throw InvalidDatabaseConnectionRequestException("The database connection id must be positive.")
+        }
+        return read {
+            databaseConnectionRepository.findByIdAndOwnerUserId(id, ownerUserId)
+                ?: throw DatabaseConnectionNotFoundException()
+        }
+    }
+
+    private fun probe(target: DatabaseConnectionTarget): DatabaseConnectionProbe =
+        databaseConnectionClientRegistry.clientFor(target.databaseType).test(target)
+
+    private fun recordSuccess(
+        ownerUserId: String,
+        id: Long,
+        probeResult: DatabaseConnectionProbe,
+    ): DatabaseConnectionResponse = write {
+        val managed = databaseConnectionRepository.findByIdAndOwnerUserId(id, ownerUserId)
+            ?: throw DatabaseConnectionNotFoundException()
+        managed.status = DatabaseConnectionStatus.CONNECTED
+        managed.serverVersion = probeResult.serverVersion?.take(VERSION_MAX_LENGTH)
+        managed.lastTestedAt = Instant.now()
+        managed.lastError = null
+        val saved = databaseConnectionRepository.save(managed)
+        databaseConnectionRepository.flush()
+        databaseConnectionMapper.toResponse(saved)
+    }
+
+    private fun recordFailure(ownerUserId: String, id: Long, error: DatabaseConnectionProbeFailedException) {
+        write {
+            val managed = databaseConnectionRepository.findByIdAndOwnerUserId(id, ownerUserId)
+                ?: throw DatabaseConnectionNotFoundException()
+            managed.status = DatabaseConnectionStatus.ERROR
+            managed.lastError = error.message.take(ERROR_MAX_LENGTH)
+            databaseConnectionRepository.save(managed)
+            databaseConnectionRepository.flush()
+        }
+    }
+
+    private fun toTarget(entity: DatabaseConnectionEntity): DatabaseConnectionTarget =
+        DatabaseConnectionTarget(
+            databaseType = entity.databaseType,
+            host = entity.host,
+            port = entity.port,
+            databaseName = entity.databaseName,
+            username = entity.username,
+            password = entity.password,
+            useSsl = entity.useSsl,
+            scheme = entity.scheme,
+        )
+
+    private fun toTarget(settings: DatabaseConnectionSettings): DatabaseConnectionTarget =
+        DatabaseConnectionTarget(
+            databaseType = checkNotNull(settings.databaseType),
+            host = settings.host,
+            port = checkNotNull(settings.port),
+            databaseName = settings.databaseName,
+            username = settings.username,
+            password = settings.password,
+            useSsl = settings.useSsl == true,
+            scheme = settings.scheme ?: "http",
+        )
+
+    private fun connectionChanged(
+        entity: DatabaseConnectionEntity,
+        request: DatabaseConnectionUpdateRequest,
+    ): Boolean =
+        entity.databaseType != request.databaseType ||
+            entity.host != request.host ||
+            entity.port != request.port ||
+            entity.databaseName != request.databaseName ||
+            entity.username != request.username ||
+            (request.password != null && request.password != entity.password) ||
+            entity.useSsl != (request.useSsl == true) ||
+            entity.scheme != (request.scheme ?: "http")
+
+    private fun matchesStored(entity: DatabaseConnectionEntity, settings: DatabaseConnectionSettings): Boolean =
+        entity.databaseType == settings.databaseType &&
+            entity.host == settings.host &&
+            entity.port == settings.port &&
+            entity.databaseName == settings.databaseName &&
+            entity.username == settings.username &&
+            (settings.password == null || settings.password == entity.password) &&
+            entity.useSsl == (settings.useSsl == true) &&
+            entity.scheme == (settings.scheme ?: "http")
+
+    private fun normalizeSettings(settings: DatabaseConnectionSettings) {
+        val databaseType = settings.databaseType
+            ?: throw InvalidDatabaseConnectionRequestException("databaseType is required.")
+        settings.databaseType = databaseType
+        settings.host = requireHost(settings.host)
+        settings.port = normalizePort(settings.port, databaseType)
+        settings.databaseName = normalizeDatabaseName(settings.databaseName, databaseType)
+        settings.username = normalizeUsername(settings.username)
+        settings.password = normalizePassword(settings.password)
+        val useSsl = settings.useSsl == true
+        settings.useSsl = useSsl
+        settings.scheme = normalizeScheme(settings.scheme, databaseType, useSsl)
+    }
+
+    private fun normalizePort(port: Int?, databaseType: DatabaseType): Int {
+        val resolved = port ?: DatabaseConnectionDefaults.port(databaseType)
+        if (resolved !in 1..MAX_PORT) {
+            throw InvalidDatabaseConnectionRequestException("port must be between 1 and 65535.")
+        }
+        return resolved
+    }
+
+    private fun normalizeScheme(scheme: String?, databaseType: DatabaseType, useSsl: Boolean): String {
+        if (databaseType != DatabaseType.ELASTICSEARCH) {
+            return "http"
+        }
+        if (useSsl) {
+            return "https"
+        }
+        val resolved = scheme?.trim()?.lowercase().orEmpty().ifEmpty { "http" }
+        if (resolved != "http" && resolved != "https") {
+            throw InvalidDatabaseConnectionRequestException("scheme must be http or https.")
+        }
+        return resolved
+    }
+
+    private fun normalizeDatabaseName(value: String?, databaseType: DatabaseType): String? {
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            if (DatabaseConnectionDefaults.requiresDatabaseName(databaseType)) {
+                throw InvalidDatabaseConnectionRequestException(
+                    "databaseName is required for ${databaseType.name}.",
+                )
+            }
+            return null
+        }
+        if (trimmed.length > DATABASE_NAME_MAX_LENGTH || !DATABASE_NAME_PATTERN.matches(trimmed)) {
+            throw InvalidDatabaseConnectionRequestException(
+                "databaseName must be 1..63 characters and use letters, digits, and underscores.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun normalizeUsername(value: String?): String? {
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return null
+        }
+        if (!USERNAME_PATTERN.matches(trimmed)) {
+            throw InvalidDatabaseConnectionRequestException(
+                "username must be 1..255 characters without spaces or slashes.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun normalizePassword(value: String?): String? {
+        if (value.isNullOrBlank()) {
+            return null
+        }
+        if (value.length > PASSWORD_MAX_LENGTH || value.any { it.isISOControl() }) {
+            throw InvalidDatabaseConnectionRequestException(
+                "password must be at most 4000 characters and must not contain control characters.",
+            )
+        }
+        return value
+    }
+
+    private fun requireHost(value: String): String {
+        val trimmed = requireText(value, "host", HOST_MAX_LENGTH)
+        if (!HOST_PATTERN.matches(trimmed)) {
+            throw InvalidDatabaseConnectionRequestException(
+                "host must be a hostname or IPv4 address.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun normalizeGroup(value: String): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            return "default"
+        }
+        if (trimmed.length > NAME_MAX_LENGTH) {
+            throw InvalidDatabaseConnectionRequestException(
+                "groupName must be at most 255 characters.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun requireText(value: String, fieldName: String, maxLength: Int): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            throw InvalidDatabaseConnectionRequestException(
+                "The database connection $fieldName must not be blank.",
+            )
+        }
+        if (trimmed.length > maxLength) {
+            throw InvalidDatabaseConnectionRequestException(
+                "The database connection $fieldName must be at most $maxLength characters.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun normalizeDescription(description: String?): String? {
+        val trimmed = description?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return null
+        }
+        if (trimmed.length > DESCRIPTION_MAX_LENGTH) {
+            throw InvalidDatabaseConnectionRequestException(
+                "description must be at most 2000 characters.",
+            )
+        }
+        return trimmed
+    }
+
+    private fun <T> read(action: () -> T): T =
+        readTransaction.execute { action() } ?: error("Database connection read transaction returned null")
+
+    private fun <T> write(action: () -> T): T =
+        writeTransaction.execute { action() } ?: error("Database connection write transaction returned null")
+
+    private companion object {
+        const val NAME_MAX_LENGTH = 255
+        const val HOST_MAX_LENGTH = 253
+        const val DATABASE_NAME_MAX_LENGTH = 63
+        const val PASSWORD_MAX_LENGTH = 4000
+        const val DESCRIPTION_MAX_LENGTH = 2000
+        const val VERSION_MAX_LENGTH = 255
+        const val ERROR_MAX_LENGTH = 2000
+        const val MAX_PORT = 65535
+        val HOST_PATTERN = Regex(
+            "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+        )
+        val DATABASE_NAME_PATTERN = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+        val USERNAME_PATTERN = Regex("^[^\\p{Cntrl}\\s/\\\\]{1,255}$")
+    }
+}
